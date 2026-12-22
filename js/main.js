@@ -300,41 +300,60 @@
       const formData = new FormData(contactForm);
       if (formData.get("_honey")) return;
 
-      const payload = {
-        name: formData.get("name"),
-        email: formData.get("email"),
-        topic: formData.get("topic") || "General Inquiry",
-        message: formData.get("message"),
-        _subject: `Fresh Cane Juicery Website: ${formData.get("topic") || "New Inquiry"}`,
-        _template: "table",
-        _replyto: formData.get("email")
-      };
+      // Remove empty honeypot and add FormSubmit metadata fields
+      formData.delete("_honey");
+      formData.append(
+        "_subject",
+        `Fresh Cane Juicery Website: ${formData.get("topic") || "New Inquiry"}`
+      );
+      formData.append("_template", "table");
+      formData.append("_captcha", "false");
+      formData.append("_replyto", String(formData.get("email") || ""));
 
       submitBtn.disabled = true;
       submitBtn.textContent = "Sending...";
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
 
       try {
         const response = await fetch(CONTACT_ENDPOINT, {
           method: "POST",
           headers: {
-            "Content-Type": "application/json",
             Accept: "application/json"
           },
-          body: JSON.stringify(payload)
+          body: formData,
+          signal: controller.signal
         });
 
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
+        clearTimeout(timeoutId);
+
+        let data = {};
+        try {
+          data = await response.json();
+        } catch (_parseErr) {
+          // Non-JSON response
+        }
+
+        if (!response.ok || data.success === "false" || data.success === false) {
+          throw new Error(data.message || `HTTP ${response.status}`);
         }
 
         contactForm.reset();
         statusEl.className = "form-status is-success";
         statusEl.textContent =
           "Thank you! Your message has been sent to Fresh Cane Juicery. We'll get back to you soon.";
-      } catch (_error) {
+      } catch (error) {
+        clearTimeout(timeoutId);
         statusEl.className = "form-status is-error";
+        const detail =
+          error && error.name === "AbortError"
+            ? "The request timed out. "
+            : error && error.message && error.message.toLowerCase().includes("activat")
+              ? "FormSubmit sent a one-time activation email to sugarcanejuicery@gmail.com — please click Activate there, then try again. "
+              : "";
         statusEl.innerHTML =
-          'We couldn\'t send your message automatically right now. Please email us directly at <a href="mailto:sugarcanejuicery@gmail.com">sugarcanejuicery@gmail.com</a>.';
+          `${escapeHtml(detail)}We couldn't send your message automatically right now. Please email us directly at <a href="mailto:sugarcanejuicery@gmail.com">sugarcanejuicery@gmail.com</a>.`;
       } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = "Send Message";
